@@ -138,6 +138,8 @@ CoDesign 没有开放 API，本项目通过逆向其内部接口实现。
 - **`assetsDownloadable` 字段不可信**：实测为 false 但切图全部可下载。工具会尝试下载并在不符时提示
 - `original_path` 与 `preview_path` 实测指向同一个全分辨率文件，按区域裁剪时以它为源
 - **`AbortSignal.timeout()` 抛的是 `TimeoutError`（code 23）**，不是 `AbortError`，超时判断两个都要认
+- **单画板 / 选中画板分享（`sharables.screens >= 1`）返回结构不同**：`/api/sharings/:id` 不返回 `designs[]`，而是直接返回顶层 `screens[]`，每项自带 `design_id` 以及 `meta_url` / `preview_path` 等完整画板详情；`getShare` 会按 `design_id` 分组并保留附带详情，`resolveScreens` 优先复用（省去一次鉴权请求，无 Cookie 或跨团队分享也能读图层与预览）
+- **后台标注页链接 `/app/design/<designId>/<screenId>/inspect`**：`parseScreenId` 会同时解析分享链接与后台标注页里的 `<screenId>`，避免回退到第一张画板
 
 实现要点：
 

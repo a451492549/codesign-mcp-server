@@ -94,18 +94,21 @@ export function parseShareId(url: string): number {
     [
       "支持的格式：",
       "  https://codesign.qq.com/app/s/<分享ID>",
+      "  https://codesign.qq.com/s/<分享ID>",
       "  https://codesign.qq.com/app/s/<分享ID>/<画板ID>",
       "  https://codesign.qq.com/s/<分享ID>/<画板ID>/inspect",
-      "  https://codesign.qq.com/app/design/<设计ID>/board（需配 Cookie 反查）",
+      "  https://codesign.qq.com/app/design/<设计ID>/board（需配 Cookie）",
+      "  https://codesign.qq.com/app/design/<设计ID>/<画板ID>/inspect（需配 Cookie）",
       "  或直接传纯数字分享 ID",
     ].join("\n"),
   );
 }
 
-/** 从分享链接里解析当前打开的画板 ID（可选） */
+/** 从分享链接或后台标注页链接里解析当前打开的画板 ID（可选） */
 export function parseScreenId(url: string): number | undefined {
   // 分享链接：/app/s/<shareId>/<screenId> 或 /s/<shareId>/<screenId>/inspect
-  const m = url.match(/#?\/(?:app\/)?s\/\d+\/(\d+)/);
+  // 后台标注页：/app/design/<designId>/<screenId> 或 /app/design/<designId>/<screenId>/inspect
+  const m = url.match(/#?\/(?:(?:app\/)?s|app\/design)\/\d+\/(\d+)/);
   return m ? Number(m[1]) : undefined;
 }
 
@@ -303,7 +306,12 @@ export class CoDesignClient {
       const screens: ScreenRef[] = [];
       for (const section of d.sections ?? []) {
         for (const s of section.screens ?? []) {
-          screens.push({ id: s.id, name: s.name });
+          screens.push(toScreenRef(s, d.id));
+        }
+      }
+      if (!screens.length && Array.isArray(d.screens)) {
+        for (const s of d.screens) {
+          screens.push(toScreenRef(s, d.id));
         }
       }
       return {
@@ -313,6 +321,29 @@ export class CoDesignClient {
         screens,
       };
     });
+
+    // 单画板/选中画板分享（sharables.screens >= 1）时，接口不返回 raw.designs，
+    // 而是把共享画板直接放在顶层 raw.screens[]，且每项自带 design_id 与完整画板详情。
+    const hasAnyDesignScreen = designs.some((d) => d.screens.length > 0);
+    if (!hasAnyDesignScreen && Array.isArray(raw.screens) && raw.screens.length > 0) {
+      const byDesign = new Map<number, DesignRef>();
+      for (const s of raw.screens) {
+        const designId: number = s.design_id ?? s.design?.id ?? raw.id;
+        let group = byDesign.get(designId);
+        if (!group) {
+          group = {
+            id: designId,
+            name: s.design?.name ?? raw.title ?? "",
+            viewport: s.design?.viewport ?? "",
+            screens: [],
+          };
+          byDesign.set(designId, group);
+        }
+        group.screens.push(toScreenRef(s, designId));
+      }
+      designs.length = 0;
+      designs.push(...byDesign.values());
+    }
 
     return {
       id: raw.id,
@@ -335,26 +366,7 @@ export class CoDesignClient {
       { headers: this.authHeaders() },
     );
 
-    const cdnHost: string = (raw.cdn_host ?? DEFAULT_CDN_HOST).replace(/\/$/, "");
-    const rewrite = (u?: string) => (u ? new URL(u, cdnHost).href : undefined);
-
-    return {
-      id: raw.id,
-      name: raw.name,
-      width: raw.width,
-      height: raw.height,
-      designId: raw.design_id ?? designId,
-      source: raw.source ?? "",
-      metaUrl: rewrite(raw.meta_url),
-      slicesUrl: rewrite(raw.slices_url),
-      previewUrl: rewrite(raw.preview_path),
-      // 原图与预览图实测是同一个文件（全分辨率合成图），用于按区域裁剪
-      originalUrl: rewrite(raw.original_path) ?? rewrite(raw.preview_path),
-      // `slices_count` 元数据不可信（实测 h5 画板给 0 但切图清单实返 13 条），
-      // 真实值由 resolveScreens 拉到清单后覆盖，原值留档到这里
-      slicesCount: raw.slices_count ?? 0,
-      slicesCountReported: raw.slices_count ?? 0,
-    };
+    return normalizeScreenDetail(raw, designId);
   }
 
   /**
@@ -508,6 +520,52 @@ export class CoDesignClient {
       );
     }
   }
+}
+
+/** 判断原始画板对象是否已自带可直接复用的详情字段（如单画板分享返回的完整 screen） */
+function hasEmbeddedDetail(raw: any): boolean {
+  return Boolean(
+    raw &&
+      (raw.meta_url ||
+        raw.meta_path ||
+        raw.preview_path ||
+        raw.original_path ||
+        raw.slices_url ||
+        raw.slices_path),
+  );
+}
+
+/** 把接口返回的画板详情归一化为 ScreenDetail */
+function normalizeScreenDetail(raw: any, fallbackDesignId: number): ScreenDetail {
+  const cdnHost: string = (raw.cdn_host ?? DEFAULT_CDN_HOST).replace(/\/$/, "");
+  const rewrite = (u?: string | null) => (u ? new URL(u, cdnHost).href : undefined);
+  const previewUrl = rewrite(raw.preview_path) ?? rewrite(raw.image?.url);
+
+  return {
+    id: raw.id,
+    name: raw.name,
+    width: raw.width ?? 0,
+    height: raw.height ?? 0,
+    designId: raw.design_id ?? fallbackDesignId,
+    source: raw.source ?? "",
+    metaUrl: rewrite(raw.meta_url ?? raw.meta_path),
+    slicesUrl: rewrite(raw.slices_url ?? raw.slices_path),
+    previewUrl,
+    // 原图与预览图实测是同一个文件（全分辨率合成图），用于按区域裁剪
+    originalUrl: rewrite(raw.original_path) ?? previewUrl,
+    // `slices_count` 元数据不可信（实测 h5 画板给 0 但切图清单实返 13 条），
+    // 真实值由 resolveScreens 拉到清单后覆盖，原值留档到这里
+    slicesCount: raw.slices_count ?? 0,
+    slicesCountReported: raw.slices_count ?? 0,
+  };
+}
+
+function toScreenRef(raw: any, designId: number): ScreenRef {
+  const ref: ScreenRef = { id: raw.id, name: raw.name };
+  if (hasEmbeddedDetail(raw)) {
+    ref.detail = normalizeScreenDetail(raw, designId);
+  }
+  return ref;
 }
 
 /** 5xx 与 429 属于瞬时失败，可重试 */

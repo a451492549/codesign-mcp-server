@@ -35,8 +35,8 @@ const urlSchema = z
   .min(1)
   .describe(
     "CoDesign 链接，两种都支持：" +
-      "① 分享链接 https://codesign.qq.com/app/s/<分享ID> 或 /s/<分享ID>/<画板ID>/inspect；" +
-      "② 后台链接 https://codesign.qq.com/app/design/<设计ID>/board（必须配 CODESIGN_COOKIE）。" +
+      "① 分享链接 https://codesign.qq.com/s/<分享ID>、/app/s/<分享ID> 或 /s/<分享ID>/<画板ID>/inspect（整稿与单画板分享均支持）；" +
+      "② 后台链接 https://codesign.qq.com/app/design/<设计ID>/board 或 /app/design/<设计ID>/<画板ID>/inspect（必须配 CODESIGN_COOKIE）。" +
       "另外也可直接传纯数字分享 ID。",
   );
 const passwordSchema = z
@@ -53,6 +53,11 @@ const screenIdSchema = z
   .positive()
   .optional()
   .describe("画板 ID；不传则用链接中的画板，链接也没有则处理全部画板");
+const screenNameSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe("按画板名精确匹配，省去先查 screenId 的一步（多画板时很有用）。");
 const outDirSchema = z
   .string()
   .min(1)
@@ -111,11 +116,7 @@ server.registerTool(
       url: urlSchema,
       password: passwordSchema,
       screenId: screenIdSchema,
-      screenName: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("按画板名精确匹配，省去先查 screenId 的一步。"),
+      screenName: screenNameSchema,
       includeLayers: z.boolean().optional().describe("是否返回图层标注，默认 true"),
       view: z
         .enum(["summary", "flat", "tree"])
@@ -192,6 +193,7 @@ server.registerTool(
       url: urlSchema,
       password: passwordSchema,
       screenId: screenIdSchema,
+      screenName: screenNameSchema,
       outDir: outDirSchema,
       scale: scaleSchema,
       cssScale: cssScaleSchema,
@@ -233,6 +235,7 @@ server.registerTool(
       url: urlSchema,
       password: passwordSchema,
       screenId: screenIdSchema,
+      screenName: screenNameSchema,
       outDir: outDirSchema,
       scale: scaleSchema,
       cssScale: cssScaleSchema,
@@ -276,11 +279,7 @@ server.registerTool(
       url: urlSchema,
       password: passwordSchema,
       screenId: screenIdSchema,
-      screenName: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("按画板名精确匹配，省去先调 design_get 查 screenId 的一步（多画板时很有用）。"),
+      screenName: screenNameSchema,
       outDir: outDirSchema,
       objectIds: z
         .array(z.string().min(1))
@@ -342,6 +341,7 @@ server.registerTool(
       url: urlSchema,
       password: passwordSchema,
       screenId: screenIdSchema,
+      screenName: screenNameSchema,
       cssWidth: z
         .number()
         .positive()
@@ -527,8 +527,8 @@ async function handleDesignGet(args: {
     );
   }
 
-  // 未配 Cookie 时上面的信息本来就是残缺的，这条放最后但仍保留其余提示
-  if (!client.hasCookie) {
+  // 未配 Cookie 时，仅在确实拿不到图层数据时提醒（单画板公开分享可直接从附带详情读取图层，无需误报）
+  if (!client.hasCookie && (!includeLayers || targets.some((t) => !t.tree))) {
     warnings.push("未配置 COOKIE，只返回了基础信息。要读取图层标注和切图，请设置环境变量 CODESIGN_COOKIE。");
   }
 
@@ -541,6 +541,7 @@ async function handleDownloadSlices(args: {
   url: string;
   password?: string;
   screenId?: number;
+  screenName?: string;
   outDir?: string;
   scale?: number;
   cssScale?: number;
@@ -552,7 +553,8 @@ async function handleDownloadSlices(args: {
 }) {
   const scaleSpec = resolveScale(args);
   const share = await loadShare(args.url, args.password);
-  const targets = await resolveScreens(client, share, args.screenId ?? parseScreenId(args.url), {
+  const screenId = resolveScreenId(share, args.screenId, args.screenName) ?? parseScreenId(args.url);
+  const targets = await resolveScreens(client, share, screenId, {
     slices: true,
     meta: true,
     concurrency: CONCURRENCY,
@@ -656,6 +658,7 @@ async function handleDownloadPreviews(args: {
   url: string;
   password?: string;
   screenId?: number;
+  screenName?: string;
   outDir?: string;
   scale?: number;
   cssScale?: number;
@@ -663,8 +666,9 @@ async function handleDownloadPreviews(args: {
   regions?: RegionRequest[];
 }) {
   const share = await loadShare(args.url, args.password);
+  const screenId = resolveScreenId(share, args.screenId, args.screenName) ?? parseScreenId(args.url);
   // 预览只需要画板详情，不必拉图层树和切图清单
-  const targets = await resolveScreens(client, share, args.screenId ?? parseScreenId(args.url), {
+  const targets = await resolveScreens(client, share, screenId, {
     concurrency: CONCURRENCY,
   });
 
@@ -912,6 +916,7 @@ async function handleGetSpec(args: {
   url: string;
   password?: string;
   screenId?: number;
+  screenName?: string;
   cssWidth?: number;
   maxLayers?: number;
   maxDepth?: number;
@@ -920,7 +925,7 @@ async function handleGetSpec(args: {
   format?: ExportFormat;
 }) {
   const share = await loadShare(args.url, args.password);
-  const explicit = args.screenId ?? parseScreenId(args.url);
+  const explicit = resolveScreenId(share, args.screenId, args.screenName) ?? parseScreenId(args.url);
   // 未指定画板时只输出第一个。必须先挑再拉，否则会把每个画板的图层树和切图清单都下载一遍再丢掉
   const picked = explicit ? undefined : pickFirstScreen(share);
   const targets = await resolveScreens(client, share, explicit ?? picked, {

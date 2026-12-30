@@ -58,8 +58,21 @@ test("parseScreenId 只在带画板 ID 时返回", () => {
   assert.equal(parseScreenId("https://codesign.qq.com/app/s/100000000000001"), undefined);
   // /s/<id>/<screenId>/inspect 形式（带密码的邀请链接）
   assert.equal(parseScreenId("https://codesign.qq.com/s/100000000000001/100000000000002/inspect"), 100000000000002);
-  // 后台链接不应被当成画板 ID
+  // 后台标注页链接：带画板 ID 时解析，纯 /board 不返回
+  assert.equal(
+    parseScreenId("https://codesign.qq.com/app/design/100000000000001/100000000000002/inspect"),
+    100000000000002,
+  );
+  assert.equal(
+    parseScreenId("https://codesign.qq.com/app/design/100000000000001/100000000000002"),
+    100000000000002,
+  );
+  assert.equal(
+    parseScreenId("https://codesign.qq.com/#/app/design/100000000000001/100000000000002/inspect"),
+    100000000000002,
+  );
   assert.equal(parseScreenId("https://codesign.qq.com/app/design/100000000000001/board"), undefined);
+  assert.equal(parseScreenId("https://codesign.qq.com/app/design/100000000000001"), undefined);
 });
 
 test("toCdnUrl 把 OSS 签名直链换成 CDN 域名并追加 imageMogr2", () => {

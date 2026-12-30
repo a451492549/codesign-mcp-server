@@ -174,9 +174,9 @@ AI 会自动走完：看预览图 → 读图层标注 → 下切图 → 生成 C
 
 | 链接 | 样例 | 需要 Cookie |
 |---|---|---|
-| 分享链接 | `https://codesign.qq.com/app/s/<分享ID>` | 读图层/切图时需要 |
+| 分享链接（整稿 / 单画板） | `https://codesign.qq.com/app/s/<分享ID>` 或 `https://codesign.qq.com/s/<分享ID>` | 整稿分享读图层/切图时需要；单画板分享已带元数据时可免 Cookie |
 | 邀请链接 | `https://codesign.qq.com/s/<分享ID>/<画板ID>/inspect` | 同上 |
-| 工作台链接 | `https://codesign.qq.com/app/design/<设计ID>/board` | **必须** |
+| 工作台 / 标注页链接 | `https://codesign.qq.com/app/design/<设计ID>/board` 或 `https://codesign.qq.com/app/design/<设计ID>/<画板ID>/inspect` | **必须** |
 
 分享链接需要设计稿已开启分享；工作台链接只要你的账号有权限即可，不需要额外分享。
 

@@ -81,7 +81,24 @@ export async function resolveScreens(
       };
     }
 
-    const detailInfo = await client.getScreen(t.designId, t.id);
+    let detailInfo: ScreenDetail;
+    if (t.detail) {
+      // 单画板/选中画板分享在 /api/sharings/:id 中已直接附带完整画板详情，优先复用：
+      // 少一次鉴权请求，且无 Cookie 或跨团队外部分享时也能读取图层标注与预览图。
+      // 若调用方需要切图且附带详情未给 slicesUrl、同时本地配有 Cookie，则尝试补拉一次，失败再回退。
+      if (slices && !t.detail.slicesUrl && client.hasCookie) {
+        try {
+          detailInfo = await client.getScreen(t.designId, t.id);
+        } catch {
+          detailInfo = { ...t.detail };
+        }
+      } else {
+        detailInfo = { ...t.detail };
+      }
+    } else {
+      detailInfo = await client.getScreen(t.designId, t.id);
+    }
+
     const [tree, sliceList] = await Promise.all([
       meta && detailInfo.metaUrl ? client.getMeta(detailInfo.metaUrl) : undefined,
       slices && detailInfo.slicesUrl ? client.getSlices(detailInfo.slicesUrl) : undefined,

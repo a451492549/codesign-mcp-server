@@ -1,6 +1,8 @@
 export interface ScreenRef {
   id: number;
   name: string;
+  /** 分享接口（如单画板/选中画板分享）有时已直接附带完整画板详情，可按需复用 */
+  detail?: ScreenDetail;
 }
 
 export interface DesignRef {
